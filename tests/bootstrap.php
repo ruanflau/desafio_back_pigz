@@ -11,3 +11,8 @@ if (method_exists(Dotenv::class, 'bootEnv')) {
 if ($_SERVER['APP_DEBUG']) {
     umask(0000);
 }
+
+// Cria o banco de teste (todo_test) se ainda não existir
+if ('test' === ($_SERVER['APP_ENV'] ?? null)) {
+    passthru(sprintf('php "%s/bin/console" doctrine:database:create --if-not-exists --env=test -q', dirname(__DIR__)));
+}

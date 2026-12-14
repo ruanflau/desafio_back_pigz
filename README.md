@@ -10,7 +10,7 @@ API REST para organizar as tarefas de uma empresa: listas, tarefas e compartilha
 |---|---|---|
 | 0. Ambiente | `docker-compose up -d` sobe tudo na porta 8080 | ✅ Concluída |
 | 1. Modelo de dados | Entidades User, TodoList e Task | ✅ Concluída |
-| 2. Autenticação | Login JWT e cadastro de usuários só por admin | ⏳ Pendente |
+| 2. Autenticação | Login JWT e cadastro de usuários só por admin | ✅ Concluída |
 | 3. Listas | Criar, compartilhar e deletar listas | ⏳ Pendente |
 | 4. Tarefas | Adicionar, concluir e remover tarefas | ⏳ Pendente |
 
@@ -22,7 +22,7 @@ API REST para organizar as tarefas de uma empresa: listas, tarefas e compartilha
 - [ ] Adicionar tarefas na lista
 - [ ] Concluir tarefas na lista
 - [ ] Remover uma tarefa
-- [ ] Somente pessoas autorizadas podem cadastrar outros usuários
+- [x] Somente pessoas autorizadas podem cadastrar outros usuários
 - [ ] Arquitetura e comunicação API REST / RESTful
 
 ## Pré-requisitos
@@ -37,7 +37,7 @@ cd desafio_back_pigz
 docker-compose up -d
 ```
 
-Na primeira subida o container `php` instala as dependências, gera as chaves JWT, espera o MySQL e aplica as migrations, o que pode levar alguns minutos. Para acompanhar:
+Na primeira subida o container `php` instala as dependências, gera as chaves JWT, espera o MySQL, aplica as migrations e cria o administrador inicial, o que pode levar alguns minutos. Para acompanhar:
 
 ```sh
 docker-compose logs -f php
@@ -60,7 +60,8 @@ curl http://localhost:8080/health
 |---|---|
 | `docker-compose up -d` | Sobe a aplicação |
 | `docker-compose logs -f php` | Acompanha a inicialização |
-| `docker-compose exec php php bin/phpunit` | Roda os testes |
+| `docker-compose exec php php bin/phpunit` | Roda os testes (usa o banco `todo_test`, criado sozinho) |
+| `docker-compose exec php php bin/console app:create-admin <email> <senha>` | Cria outro administrador |
 | `docker-compose down` | Para os containers |
 
 ## Endpoints
@@ -68,6 +69,43 @@ curl http://localhost:8080/health
 | Método | Rota | Descrição | Acesso |
 |---|---|---|---|
 | GET | `/health` | Verifica se a API está no ar | Público |
+| POST | `/api/login` | Faz login e devolve o token JWT | Público |
+| GET | `/api/me` | Dados do usuário logado | Logado |
+| POST | `/api/users` | Cadastra um usuário | Admin |
+| GET | `/api/doc.json` | Documentação OpenAPI (Swagger) | Público |
+
+Rotas "Logado" e "Admin" exigem o header `Authorization: Bearer <token>`. Sem token a resposta é `401`; com token de usuário comum numa rota de admin, `403`.
+
+## Autenticação
+
+O administrador inicial é criado automaticamente na subida:
+
+| E-mail | Senha |
+|---|---|
+| `admin@pigz.com` | `admin123` |
+
+Para trocar, defina `ADMIN_EMAIL` e `ADMIN_PASSWORD` no serviço `php` do `docker-compose.yml` antes da primeira subida.
+
+```sh
+# 1. Login (guarda o token numa variável)
+TOKEN=$(curl -s -X POST http://localhost:8080/api/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"admin@pigz.com","password":"admin123"}' | sed -E 's/.*"token":"([^"]+)".*/\1/')
+
+# 2. Cadastrar um usuário (só admin). Envie "admin": true para criar outro admin
+curl -X POST http://localhost:8080/api/users \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"email":"ana@pigz.com","password":"senha123"}'
+# 201 {"id":2,"email":"ana@pigz.com","roles":["ROLE_USER"],"createdAt":"..."}
+```
+
+| Situação | Resposta |
+|---|---|
+| E-mail ou senha errados no login | `401` |
+| Usuário comum tentando cadastrar | `403` |
+| E-mail já cadastrado | `409` |
+| E-mail inválido ou senha com menos de 6 caracteres | `422` |
 
 ## Modelo de dados
 
@@ -95,10 +133,13 @@ Apagar uma lista apaga as tarefas e os compartilhamentos dela (`ON DELETE CASCAD
 ├── migrations/      Migrations do Doctrine
 ├── public/          index.php (ponto de entrada)
 ├── src/
-│   ├── Controller/  HealthController
+│   ├── Command/     app:create-admin (administrador inicial)
+│   ├── Controller/  HealthController, UserController (login, /me, cadastro)
+│   ├── Dto/         Dados de entrada validados (ex.: CreateUserRequest)
 │   ├── Entity/      User, TodoList, Task
 │   └── Repository/  Consultas (ex.: listas que o usuário possui ou recebeu)
 ├── tests/
+│   ├── ApiTestCase.php  Base dos testes: recria o banco e faz login
 │   ├── Controller/  Testes funcionais
 │   └── Entity/      Testes das regras das entidades
 └── docker-compose.yml   php, nginx, mysql e phpmyadmin
@@ -110,6 +151,10 @@ Apagar uma lista apaga as tarefas e os compartilhamentos dela (`ON DELETE CASCAD
 - **Healthcheck no MySQL:** o `php` só sobe quando o banco responde, e o entrypoint ainda confirma a conexão antes das migrations.
 - **Chaves JWT fora do Git:** os arquivos `.pem` são gerados no primeiro start e ficam no `.gitignore`.
 - **`.gitattributes` com `eol=lf` para `.sh`:** evita que o entrypoint quebre ao clonar no Windows.
+- **JWT sem sessão:** o login devolve um token e cada requisição o envia no header. O firewall `api` é `stateless`, o que combina com uma API REST.
+- **Cadastro só por admin:** `#[IsGranted('ROLE_ADMIN')]` no `POST /api/users`. O primeiro admin vem do comando `app:create-admin`, que não faz nada se o e-mail já existir e por isso pode rodar a cada subida.
+- **Validação com DTO:** `#[MapRequestPayload]` converte o JSON em `CreateUserRequest` e valida antes de chegar no controller, devolvendo `422` com as mensagens.
+- **Banco de teste separado:** os testes rodam no `todo_test` e recriam as tabelas a cada teste, então não mexem nos dados de desenvolvimento.
 - **Regras de acesso nas entidades:** `TodoList::canBeAccessedBy()` responde se o usuário é dono ou recebeu a lista, e `Task::setDone()` preenche ou limpa `completed_at`. Assim os controllers ficam enxutos e as regras são testadas sem banco.
 - **Compartilhamento como N:N:** uma tabela de ligação simples (`todo_list_shares`) em vez de uma entidade extra, já que não há permissões diferentes por pessoa.
 - **Commits semânticos:** padrão `tipo(escopo): descrição` (`feat`, `fix`, `build`, `docs`, `test`).
@@ -123,3 +168,4 @@ Usei o Claude como apoio para planejar as etapas e acelerar o aprendizado de Sym
 | Planejamento | Divisão do desafio em etapas e priorização do essencial |
 | Docker | Entrypoint de inicialização, healthcheck do MySQL e `COMPOSER_ALLOW_SUPERUSER` para os plugins do Composer funcionarem como root |
 | Modelo de dados | Relacionamentos entre User, TodoList e Task, cascatas de exclusão e testes das entidades |
+| Autenticação | Configuração do firewall JWT, comando do admin inicial e testes funcionais do login e do cadastro |
