@@ -12,18 +12,18 @@ API REST para organizar as tarefas de uma empresa: listas, tarefas e compartilha
 | 1. Modelo de dados | Entidades User, TodoList e Task | ✅ Concluída |
 | 2. Autenticação | Login JWT e cadastro de usuários só por admin | ✅ Concluída |
 | 3. Listas | Criar, compartilhar e deletar listas | ✅ Concluída |
-| 4. Tarefas | Adicionar, concluir e remover tarefas | ⏳ Pendente |
+| 4. Tarefas | Adicionar, concluir e remover tarefas | ✅ Concluída |
 
 ## Requisitos do desafio
 
 - [x] Criar uma lista
 - [x] Compartilhar uma lista
 - [x] Deletar uma lista
-- [ ] Adicionar tarefas na lista
-- [ ] Concluir tarefas na lista
-- [ ] Remover uma tarefa
+- [x] Adicionar tarefas na lista
+- [x] Concluir tarefas na lista
+- [x] Remover uma tarefa
 - [x] Somente pessoas autorizadas podem cadastrar outros usuários
-- [ ] Arquitetura e comunicação API REST / RESTful
+- [x] Arquitetura e comunicação API REST / RESTful (recursos aninhados, verbos HTTP, status codes, JSON, sem sessão)
 
 ## Pré-requisitos
 
@@ -77,6 +77,9 @@ curl http://localhost:8080/health
 | GET | `/api/lists/{id}` | Detalhes da lista, com as tarefas | Dono ou compartilhado |
 | DELETE | `/api/lists/{id}` | Apaga a lista e as tarefas dela | Dono |
 | POST | `/api/lists/{id}/share` | Compartilha a lista com outro usuário pelo e-mail | Dono |
+| POST | `/api/lists/{id}/tasks` | Adiciona uma tarefa na lista | Dono ou compartilhado |
+| PATCH | `/api/lists/{id}/tasks/{taskId}` | Conclui, reabre ou renomeia a tarefa | Dono ou compartilhado |
+| DELETE | `/api/lists/{id}/tasks/{taskId}` | Remove a tarefa | Dono ou compartilhado |
 | GET | `/api/doc.json` | Documentação OpenAPI (Swagger) | Público |
 
 Todas as rotas `/api`, menos o login e a documentação, exigem o header `Authorization: Bearer <token>`. Sem token a resposta é `401`; sem permissão, `403`.
@@ -121,7 +124,7 @@ curl -X POST http://localhost:8080/api/users \
 
 ## Listas
 
-Quem cria a lista é o dono. O dono pode compartilhar a lista com outros usuários pelo e-mail; quem recebe passa a ver a lista e, na próxima etapa, a mexer nas tarefas. Só o dono apaga e compartilha.
+Quem cria a lista é o dono. O dono pode compartilhar a lista com outros usuários pelo e-mail; quem recebe passa a ver a lista e a mexer nas tarefas. Só o dono apaga e compartilha.
 
 ```sh
 # Criar uma lista (devolve 201 e o header Location: /api/lists/1)
@@ -169,6 +172,40 @@ O campo `tasks` só vem em `GET /api/lists/{id}` e na criação.
 | Compartilhar com e-mail que não existe | `404` |
 | Compartilhar consigo mesmo | `422` |
 
+## Tarefas
+
+Tarefas ficam dentro de uma lista. O dono e quem recebeu a lista podem adicionar, concluir e remover.
+
+```sh
+# Adicionar uma tarefa na lista 1
+curl -X POST http://localhost:8080/api/lists/1/tasks \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"title":"Revisar PR"}'
+# 201 {"id":1,"title":"Revisar PR","done":false,"completedAt":null,"createdAt":"..."}
+
+# Concluir ({"done": false} reabre; {"title": "..."} renomeia)
+curl -X PATCH http://localhost:8080/api/lists/1/tasks/1 \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"done":true}'
+# 200 {"id":1,"title":"Revisar PR","done":true,"completedAt":"2026-12-14T14:08:55+00:00",...}
+
+# Remover (204, sem corpo)
+curl -X DELETE http://localhost:8080/api/lists/1/tasks/1 -H "Authorization: Bearer $TOKEN"
+
+# Ver a lista com as tarefas
+curl http://localhost:8080/api/lists/1 -H "Authorization: Bearer $TOKEN"
+```
+
+| Situação | Resposta |
+|---|---|
+| Tarefa criada | `201` |
+| Tarefa atualizada | `200` |
+| Tarefa removida | `204` |
+| Título vazio ou só com espaços | `422` |
+| `PATCH` sem `done` nem `title` | `422` |
+| Lista sem acesso | `403` |
+| Tarefa não existe ou é de outra lista | `404` |
+
 ## Modelo de dados
 
 ```
@@ -197,8 +234,8 @@ Apagar uma lista apaga as tarefas e os compartilhamentos dela (`ON DELETE CASCAD
 ├── src/
 │   ├── Api/         ApiPresenter: monta o JSON de usuários, listas e tarefas
 │   ├── Command/     app:create-admin (administrador inicial)
-│   ├── Controller/  ApiController (base), UserController, TodoListController
-│   ├── Dto/         Dados de entrada validados (CreateUserRequest, TodoListRequest...)
+│   ├── Controller/  ApiController (base), UserController, TodoListController, TaskController
+│   ├── Dto/         Dados de entrada validados (CreateUserRequest, TodoListRequest, UpdateTaskRequest...)
 │   ├── Entity/      User, TodoList, Task
 │   ├── EventListener/  ApiExceptionListener: erros da API em JSON
 │   ├── Repository/  Consultas (ex.: listas que o usuário possui ou recebeu)
@@ -223,9 +260,19 @@ Apagar uma lista apaga as tarefas e os compartilhamentos dela (`ON DELETE CASCAD
 - **Permissões com Voter:** o `TodoListVoter` concentra as regras da lista (ver e editar: dono ou compartilhado; apagar e compartilhar: só o dono). Os controllers só declaram `#[IsGranted(TodoListVoter::DELETE, subject: 'list')]`.
 - **Erros em JSON:** o `ApiExceptionListener` transforma qualquer erro em `/api` em `{"code", "message"}`, no mesmo formato que o JWT usa no `401`. Sem ele, o Symfony devolveria uma página HTML.
 - **JSON montado à mão:** o `ApiPresenter` decide o que cada resposta expõe (nunca a senha) e evita referências circulares entre lista, tarefa e usuário.
+- **Tarefas como sub-recurso:** as rotas ficam em `/api/lists/{id}/tasks`, o que deixa claro que a tarefa pertence à lista e reaproveita a permissão `LIST_EDIT` do Voter. O controller ainda confere se a tarefa é mesmo daquela lista, para ninguém mexer numa tarefa alheia trocando só o id da lista na URL.
+- **`PATCH` para atualização parcial:** concluir é mudar um campo da tarefa, então `PATCH {"done": true}` em vez de uma rota separada como `/complete`. O mesmo verbo serve para reabrir e renomear.
+- **Títulos sem espaços vazios:** `NotBlank` com `normalizer: 'trim'` recusa títulos como `"   "`.
 - **Regras de acesso nas entidades:** `TodoList::canBeAccessedBy()` responde se o usuário é dono ou recebeu a lista, e `Task::setDone()` preenche ou limpa `completed_at`. Assim os controllers ficam enxutos e as regras são testadas sem banco.
 - **Compartilhamento como N:N:** uma tabela de ligação simples (`todo_list_shares`) em vez de uma entidade extra, já que não há permissões diferentes por pessoa.
 - **Commits semânticos:** padrão `tipo(escopo): descrição` (`feat`, `fix`, `build`, `docs`, `test`).
+
+## O que eu faria com mais tempo
+
+- Swagger UI navegável em `/api/doc` (hoje só o JSON em `/api/doc.json`), com exemplos em cada rota.
+- Desfazer compartilhamento (`DELETE /api/lists/{id}/share/{userId}`) e renomear lista (`PATCH /api/lists/{id}`).
+- Paginação em `GET /api/lists`.
+- CI no GitHub Actions rodando os testes a cada push.
 
 ## Uso de IA no desenvolvimento
 
@@ -238,3 +285,4 @@ Usei o Claude como apoio para planejar as etapas e acelerar o aprendizado de Sym
 | Modelo de dados | Relacionamentos entre User, TodoList e Task, cascatas de exclusão e testes das entidades |
 | Autenticação | Configuração do firewall JWT, comando do admin inicial e testes funcionais do login e do cadastro |
 | Listas | Voter de permissões, padronização dos erros em JSON e testes de acesso entre usuários |
+| Tarefas | Rotas aninhadas, `PATCH` parcial, validação de títulos só com espaços e testes de acesso às tarefas |

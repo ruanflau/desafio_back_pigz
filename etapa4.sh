@@ -1,193 +1,54 @@
 #!/bin/sh
-# Etapa 3: rode na pasta do repositório com: sh etapa3.sh
+# Etapa 4: rode na pasta do repositório com: sh etapa4.sh
 set -e
 [ -f composer.json ] || { echo 'Rode este script na pasta do repositório.'; exit 1; }
-mkdir -p src/Api src/Security src/EventListener src/Dto src/Controller tests/Controller
+mkdir -p src/Dto src/Controller tests/Controller
 
-cat > src/Api/ApiPresenter.php <<'EOF'
+cat > src/Dto/CreateTaskRequest.php <<'EOF'
 <?php
 
-namespace App\Api;
+namespace App\Dto;
 
-use App\Entity\Task;
-use App\Entity\TodoList;
-use App\Entity\User;
+use Symfony\Component\Validator\Constraints as Assert;
 
-/** Converte as entidades no JSON devolvido pela API (sem expor senha) */
-final class ApiPresenter
+/** Corpo do POST /api/lists/{id}/tasks */
+final class CreateTaskRequest
 {
-    /** @return array<string, mixed> */
-    public static function user(User $user): array
-    {
-        return [
-            'id' => $user->getId(),
-            'email' => $user->getEmail(),
-        ];
-    }
-
-    /** @return array<string, mixed> */
-    public static function list(TodoList $list, User $viewer, bool $withTasks = false): array
-    {
-        $data = [
-            'id' => $list->getId(),
-            'title' => $list->getTitle(),
-            'owner' => self::user($list->getOwner()),
-            'isOwner' => $list->isOwnedBy($viewer),
-            'sharedWith' => array_map(self::user(...), $list->getSharedWith()->getValues()),
-            'tasksCount' => $list->getTasks()->count(),
-            'createdAt' => $list->getCreatedAt()->format(\DATE_ATOM),
-        ];
-
-        if ($withTasks) {
-            $data['tasks'] = array_map(self::task(...), $list->getTasks()->getValues());
-        }
-
-        return $data;
-    }
-
-    /** @return array<string, mixed> */
-    public static function task(Task $task): array
-    {
-        return [
-            'id' => $task->getId(),
-            'title' => $task->getTitle(),
-            'done' => $task->isDone(),
-            'completedAt' => $task->getCompletedAt()?->format(\DATE_ATOM),
-            'createdAt' => $task->getCreatedAt()->format(\DATE_ATOM),
-        ];
+    public function __construct(
+        #[Assert\NotBlank(message: 'O título é obrigatório.', normalizer: 'trim')]
+        #[Assert\Length(max: 255, maxMessage: 'O título pode ter no máximo {{ limit }} caracteres.')]
+        public readonly string $title = '',
+    ) {
     }
 }
 EOF
 
-cat > src/Security/TodoListVoter.php <<'EOF'
+cat > src/Dto/UpdateTaskRequest.php <<'EOF'
 <?php
 
-namespace App\Security;
+namespace App\Dto;
 
-use App\Entity\TodoList;
-use App\Entity\User;
-use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
-use Symfony\Component\Security\Core\Authorization\Voter\Vote;
-use Symfony\Component\Security\Core\Authorization\Voter\Voter;
+use Symfony\Component\Validator\Constraints as Assert;
 
 /**
- * Quem pode fazer o quê numa lista:
- * - VIEW / EDIT (ver, mexer nas tarefas): dono ou quem recebeu a lista
- * - DELETE / SHARE (apagar, compartilhar): só o dono
- *
- * @extends Voter<string, TodoList>
+ * Corpo do PATCH /api/lists/{id}/tasks/{taskId}: envie só o que quer mudar.
+ * {"done": true} conclui, {"done": false} reabre, {"title": "..."} renomeia.
  */
-final class TodoListVoter extends Voter
+final class UpdateTaskRequest
 {
-    public const VIEW = 'LIST_VIEW';
-    public const EDIT = 'LIST_EDIT';
-    public const DELETE = 'LIST_DELETE';
-    public const SHARE = 'LIST_SHARE';
+    public function __construct(
+        public readonly ?bool $done = null,
 
-    protected function supports(string $attribute, mixed $subject): bool
-    {
-        return $subject instanceof TodoList
-            && in_array($attribute, [self::VIEW, self::EDIT, self::DELETE, self::SHARE], true);
+        #[Assert\NotBlank(message: 'O título não pode ficar vazio.', allowNull: true, normalizer: 'trim')]
+        #[Assert\Length(max: 255, maxMessage: 'O título pode ter no máximo {{ limit }} caracteres.')]
+        public readonly ?string $title = null,
+    ) {
     }
 
-    protected function voteOnAttribute(string $attribute, mixed $subject, TokenInterface $token, ?Vote $vote = null): bool
+    #[Assert\IsTrue(message: 'Envie "done" e/ou "title".')]
+    public function isNotEmpty(): bool
     {
-        $user = $token->getUser();
-        if (!$user instanceof User) {
-            return false;
-        }
-
-        return match ($attribute) {
-            self::VIEW, self::EDIT => $subject->canBeAccessedBy($user),
-            self::DELETE, self::SHARE => $subject->isOwnedBy($user),
-            default => false,
-        };
-    }
-}
-EOF
-
-cat > src/EventListener/ApiExceptionListener.php <<'EOF'
-<?php
-
-namespace App\EventListener;
-
-use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
-use Symfony\Component\HttpFoundation\JsonResponse;
-use Symfony\Component\HttpFoundation\Response;
-use Symfony\Component\HttpKernel\Event\ExceptionEvent;
-use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
-use Symfony\Component\HttpKernel\KernelEvents;
-use Symfony\Component\Validator\Exception\ValidationFailedException;
-
-/**
- * Toda resposta de erro em /api sai em JSON, no mesmo formato do JWT:
- * {"code": 404, "message": "..."} e, nos erros de validação, "errors": {"campo": "mensagem"}.
- */
-#[AsEventListener(event: KernelEvents::EXCEPTION)]
-final class ApiExceptionListener
-{
-    private const MESSAGES = [
-        Response::HTTP_FORBIDDEN => 'Acesso negado.',
-        Response::HTTP_NOT_FOUND => 'Recurso não encontrado.',
-        Response::HTTP_METHOD_NOT_ALLOWED => 'Método não permitido.',
-        Response::HTTP_UNPROCESSABLE_ENTITY => 'Dados inválidos.',
-    ];
-
-    public function __invoke(ExceptionEvent $event): void
-    {
-        if (!str_starts_with($event->getRequest()->getPathInfo(), '/api')) {
-            return;
-        }
-
-        $exception = $event->getThrowable();
-
-        if (!$exception instanceof HttpExceptionInterface) {
-            // Erro inesperado: sem detalhes internos na resposta
-            $event->setResponse($this->json(
-                ['code' => 500, 'message' => 'Erro interno no servidor.'],
-                Response::HTTP_INTERNAL_SERVER_ERROR,
-            ));
-
-            return;
-        }
-
-        $status = $exception->getStatusCode();
-        $data = ['code' => $status, 'message' => $this->message($exception, $status)];
-
-        // Erros de validação do #[MapRequestPayload]: lista campo => mensagem
-        $previous = $exception->getPrevious();
-        if ($previous instanceof ValidationFailedException) {
-            $data['message'] = self::MESSAGES[Response::HTTP_UNPROCESSABLE_ENTITY];
-            foreach ($previous->getViolations() as $violation) {
-                $data['errors'][$violation->getPropertyPath()] = $violation->getMessage();
-            }
-        }
-
-        $event->setResponse($this->json($data, $status, $exception->getHeaders()));
-    }
-
-    /**
-     * @param array<string, mixed>  $data
-     * @param array<string, string> $headers
-     */
-    private function json(array $data, int $status, array $headers = []): JsonResponse
-    {
-        $response = new JsonResponse($data, $status, $headers);
-        $response->setEncodingOptions(JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-
-        return $response;
-    }
-
-    /** Mensagens dos nossos controllers passam; as genéricas do Symfony são traduzidas */
-    private function message(HttpExceptionInterface $exception, int $status): string
-    {
-        $message = $exception->getMessage();
-        $generic = '' === $message
-            || str_starts_with($message, 'Access Denied')
-            || str_contains($message, 'object not found')
-            || str_starts_with($message, 'No route found');
-
-        return $generic ? (self::MESSAGES[$status] ?? Response::$statusTexts[$status] ?? 'Erro.') : $message;
+        return null !== $this->done || null !== $this->title;
     }
 }
 EOF
@@ -203,7 +64,7 @@ use Symfony\Component\Validator\Constraints as Assert;
 final class TodoListRequest
 {
     public function __construct(
-        #[Assert\NotBlank(message: 'O título é obrigatório.')]
+        #[Assert\NotBlank(message: 'O título é obrigatório.', normalizer: 'trim')]
         #[Assert\Length(max: 255, maxMessage: 'O título pode ter no máximo {{ limit }} caracteres.')]
         public readonly string $title = '',
     ) {
@@ -211,205 +72,246 @@ final class TodoListRequest
 }
 EOF
 
-cat > src/Dto/ShareListRequest.php <<'EOF'
-<?php
-
-namespace App\Dto;
-
-use Symfony\Component\Validator\Constraints as Assert;
-
-/** Corpo do POST /api/lists/{id}/share */
-final class ShareListRequest
-{
-    public function __construct(
-        #[Assert\NotBlank(message: 'O e-mail é obrigatório.')]
-        #[Assert\Email(message: 'E-mail inválido.')]
-        public readonly string $email = '',
-    ) {
-    }
-}
-EOF
-
-cat > src/Controller/ApiController.php <<'EOF'
-<?php
-
-namespace App\Controller;
-
-use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
-use Symfony\Component\HttpFoundation\JsonResponse;
-
-/** Base dos controllers da API: JSON com acentos e barras sem escape */
-abstract class ApiController extends AbstractController
-{
-    protected function json(mixed $data, int $status = 200, array $headers = [], array $context = []): JsonResponse
-    {
-        $context['json_encode_options'] ??= JsonResponse::DEFAULT_ENCODING_OPTIONS | \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES;
-
-        return parent::json($data, $status, $headers, $context);
-    }
-}
-EOF
-
-cat > src/Controller/TodoListController.php <<'EOF'
+cat > src/Controller/TaskController.php <<'EOF'
 <?php
 
 namespace App\Controller;
 
 use App\Api\ApiPresenter;
-use App\Dto\ShareListRequest;
-use App\Dto\TodoListRequest;
+use App\Dto\CreateTaskRequest;
+use App\Dto\UpdateTaskRequest;
+use App\Entity\Task;
 use App\Entity\TodoList;
-use App\Entity\User;
-use App\Repository\TodoListRepository;
-use App\Repository\UserRepository;
 use App\Security\TodoListVoter;
 use Doctrine\ORM\EntityManagerInterface;
+use Symfony\Bridge\Doctrine\Attribute\MapEntity;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
-use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
 use Symfony\Component\Routing\Attribute\Route;
-use Symfony\Component\Security\Http\Attribute\CurrentUser;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
-#[Route('/api/lists')]
-final class TodoListController extends ApiController
+/**
+ * Tarefas ficam dentro de uma lista. Dono e quem recebeu a lista podem
+ * adicionar, concluir e remover (permissão LIST_EDIT do TodoListVoter).
+ */
+#[Route('/api/lists/{id}/tasks', requirements: ['id' => '\d+'])]
+#[IsGranted(TodoListVoter::EDIT, subject: 'list')]
+final class TaskController extends ApiController
 {
     public function __construct(private readonly EntityManagerInterface $em)
     {
     }
 
-    /** Listas que eu criei e as que foram compartilhadas comigo */
-    #[Route('', name: 'api_lists_index', methods: ['GET'])]
-    public function index(#[CurrentUser] User $user, TodoListRepository $lists): JsonResponse
-    {
-        return $this->json(array_map(
-            fn (TodoList $list) => ApiPresenter::list($list, $user),
-            $lists->findAccessibleBy($user),
-        ));
-    }
-
-    /** Cria uma lista; quem cria é o dono */
-    #[Route('', name: 'api_lists_create', methods: ['POST'])]
-    public function create(#[CurrentUser] User $user, #[MapRequestPayload] TodoListRequest $data): JsonResponse
-    {
-        $list = new TodoList(trim($data->title), $user);
-        $this->em->persist($list);
+    /** Adiciona uma tarefa na lista */
+    #[Route('', name: 'api_tasks_create', methods: ['POST'])]
+    public function create(
+        #[MapEntity(id: 'id')] TodoList $list,
+        #[MapRequestPayload] CreateTaskRequest $data,
+    ): JsonResponse {
+        $task = new Task(trim($data->title), $list);
+        $this->em->persist($task);
         $this->em->flush();
 
         return $this->json(
-            ApiPresenter::list($list, $user, withTasks: true),
+            ApiPresenter::task($task),
             Response::HTTP_CREATED,
             ['Location' => $this->generateUrl('api_lists_show', ['id' => $list->getId()])],
         );
     }
 
-    /** Detalhes da lista com as tarefas */
-    #[Route('/{id}', name: 'api_lists_show', requirements: ['id' => '\d+'], methods: ['GET'])]
-    #[IsGranted(TodoListVoter::VIEW, subject: 'list')]
-    public function show(TodoList $list, #[CurrentUser] User $user): JsonResponse
-    {
-        return $this->json(ApiPresenter::list($list, $user, withTasks: true));
+    /** Conclui, reabre ou renomeia a tarefa */
+    #[Route('/{taskId}', name: 'api_tasks_update', requirements: ['taskId' => '\d+'], methods: ['PATCH'])]
+    public function update(
+        #[MapEntity(id: 'id')] TodoList $list,
+        #[MapEntity(id: 'taskId')] Task $task,
+        #[MapRequestPayload] UpdateTaskRequest $data,
+    ): JsonResponse {
+        $this->assertTaskBelongsToList($task, $list);
+
+        if (null !== $data->done) {
+            $task->setDone($data->done);
+        }
+        if (null !== $data->title) {
+            $task->setTitle(trim($data->title));
+        }
+        $this->em->flush();
+
+        return $this->json(ApiPresenter::task($task));
     }
 
-    /** Apaga a lista e as tarefas dela (só o dono) */
-    #[Route('/{id}', name: 'api_lists_delete', requirements: ['id' => '\d+'], methods: ['DELETE'])]
-    #[IsGranted(TodoListVoter::DELETE, subject: 'list')]
-    public function delete(TodoList $list): Response
-    {
-        $this->em->remove($list);
+    /** Remove a tarefa */
+    #[Route('/{taskId}', name: 'api_tasks_delete', requirements: ['taskId' => '\d+'], methods: ['DELETE'])]
+    public function delete(
+        #[MapEntity(id: 'id')] TodoList $list,
+        #[MapEntity(id: 'taskId')] Task $task,
+    ): Response {
+        $this->assertTaskBelongsToList($task, $list);
+
+        $list->removeTask($task);
         $this->em->flush();
 
         return new Response(null, Response::HTTP_NO_CONTENT);
     }
 
-    /** Compartilha a lista com outro usuário pelo e-mail (só o dono) */
-    #[Route('/{id}/share', name: 'api_lists_share', requirements: ['id' => '\d+'], methods: ['POST'])]
-    #[IsGranted(TodoListVoter::SHARE, subject: 'list')]
-    public function share(
-        TodoList $list,
-        #[CurrentUser] User $user,
-        #[MapRequestPayload] ShareListRequest $data,
-        UserRepository $users,
-    ): JsonResponse {
-        $target = $users->findOneByEmail($data->email);
-        if (null === $target) {
-            throw new NotFoundHttpException('Usuário não encontrado.');
+    /** Impede mexer numa tarefa de outra lista trocando só o id da lista na URL */
+    private function assertTaskBelongsToList(Task $task, TodoList $list): void
+    {
+        if ($task->getList() !== $list) {
+            throw new NotFoundHttpException();
         }
-        if ($list->isOwnedBy($target)) {
-            throw new UnprocessableEntityHttpException('Você já é o dono desta lista.');
-        }
-
-        $list->shareWith($target);
-        $this->em->flush();
-
-        return $this->json(ApiPresenter::list($list, $user));
     }
 }
 EOF
 
-cat > src/Controller/UserController.php <<'EOF'
+cat > tests/Controller/TaskControllerTest.php <<'EOF'
 <?php
 
-namespace App\Controller;
+namespace App\Tests\Controller;
 
-use App\Dto\CreateUserRequest;
-use App\Entity\User;
-use App\Repository\UserRepository;
-use Doctrine\ORM\EntityManagerInterface;
-use Symfony\Component\HttpFoundation\JsonResponse;
-use Symfony\Component\HttpFoundation\Response;
-use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
-use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
-use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
-use Symfony\Component\Routing\Attribute\Route;
-use Symfony\Component\Security\Http\Attribute\CurrentUser;
-use Symfony\Component\Security\Http\Attribute\IsGranted;
+use App\Tests\ApiTestCase;
 
-#[Route('/api')]
-final class UserController extends ApiController
+final class TaskControllerTest extends ApiTestCase
 {
-    /** Dados do usuário logado (útil para conferir o token) */
-    #[Route('/me', name: 'api_me', methods: ['GET'])]
-    public function me(#[CurrentUser] User $user): JsonResponse
+    private string $ana;
+    private string $bia;
+    private string $caio;
+    private int $listId;
+
+    protected function setUp(): void
     {
-        return $this->json(self::toArray($user));
+        parent::setUp();
+        $this->createUser('ana@pigz.com');
+        $this->createUser('bia@pigz.com');
+        $this->createUser('caio@pigz.com');
+        $this->ana = $this->login('ana@pigz.com');
+        $this->bia = $this->login('bia@pigz.com');
+        $this->caio = $this->login('caio@pigz.com');
+
+        // Lista da Ana, compartilhada com a Bia; o Caio não tem acesso
+        $this->listId = $this->requestJson('POST', '/api/lists', ['title' => 'Sprint'], $this->ana)['id'];
+        $this->requestJson('POST', "/api/lists/{$this->listId}/share", ['email' => 'bia@pigz.com'], $this->ana);
     }
 
-    /** Só administradores cadastram usuários */
-    #[Route('/users', name: 'api_users_create', methods: ['POST'])]
-    #[IsGranted(User::ROLE_ADMIN)]
-    public function create(
-        #[MapRequestPayload] CreateUserRequest $data,
-        UserRepository $users,
-        UserPasswordHasherInterface $hasher,
-        EntityManagerInterface $em,
-    ): JsonResponse {
-        if ($users->findOneByEmail($data->email)) {
-            throw new ConflictHttpException('Já existe um usuário com este e-mail.');
-        }
+    private function criarTarefa(string $title = 'Revisar PR', ?string $token = null): int
+    {
+        $data = $this->requestJson('POST', "/api/lists/{$this->listId}/tasks", ['title' => $title], $token ?? $this->ana);
+        self::assertResponseStatusCodeSame(201);
 
-        $user = (new User())
-            ->setEmail($data->email)
-            ->setRoles($data->admin ? [User::ROLE_ADMIN] : []);
-        $user->setPassword($hasher->hashPassword($user, $data->password));
-
-        $em->persist($user);
-        $em->flush();
-
-        return $this->json(self::toArray($user), Response::HTTP_CREATED);
+        return $data['id'];
     }
 
-    /** @return array<string, mixed> */
-    public static function toArray(User $user): array
+    public function testAdicionarTarefa(): void
     {
-        return [
-            'id' => $user->getId(),
-            'email' => $user->getEmail(),
-            'roles' => $user->getRoles(),
-            'createdAt' => $user->getCreatedAt()->format(\DATE_ATOM),
-        ];
+        $data = $this->requestJson('POST', "/api/lists/{$this->listId}/tasks", ['title' => 'Revisar PR'], $this->ana);
+
+        self::assertResponseStatusCodeSame(201);
+        self::assertSame('Revisar PR', $data['title']);
+        self::assertFalse($data['done']);
+        self::assertNull($data['completedAt']);
+
+        $lista = $this->requestJson('GET', "/api/lists/{$this->listId}", null, $this->ana);
+        self::assertSame(1, $lista['tasksCount']);
+        self::assertSame('Revisar PR', $lista['tasks'][0]['title']);
+    }
+
+    public function testTarefaSemTituloRetorna422(): void
+    {
+        $data = $this->requestJson('POST', "/api/lists/{$this->listId}/tasks", ['title' => ' '], $this->ana);
+
+        self::assertResponseStatusCodeSame(422);
+        self::assertArrayHasKey('title', $data['errors']);
+    }
+
+    public function testConcluirEReabrirTarefa(): void
+    {
+        $id = $this->criarTarefa();
+
+        $data = $this->requestJson('PATCH', "/api/lists/{$this->listId}/tasks/$id", ['done' => true], $this->ana);
+        self::assertResponseIsSuccessful();
+        self::assertTrue($data['done']);
+        self::assertNotNull($data['completedAt']);
+
+        $data = $this->requestJson('PATCH', "/api/lists/{$this->listId}/tasks/$id", ['done' => false], $this->ana);
+        self::assertFalse($data['done']);
+        self::assertNull($data['completedAt']);
+    }
+
+    public function testRenomearTarefa(): void
+    {
+        $id = $this->criarTarefa();
+
+        $data = $this->requestJson('PATCH', "/api/lists/{$this->listId}/tasks/$id", ['title' => 'Revisar PR #42'], $this->ana);
+
+        self::assertResponseIsSuccessful();
+        self::assertSame('Revisar PR #42', $data['title']);
+    }
+
+    public function testPatchVazioRetorna422(): void
+    {
+        $id = $this->criarTarefa();
+
+        $this->requestJson('PATCH', "/api/lists/{$this->listId}/tasks/$id", [], $this->ana);
+
+        self::assertResponseStatusCodeSame(422);
+    }
+
+    public function testRemoverTarefa(): void
+    {
+        $id = $this->criarTarefa();
+
+        $this->requestJson('DELETE', "/api/lists/{$this->listId}/tasks/$id", null, $this->ana);
+        self::assertResponseStatusCodeSame(204);
+
+        $lista = $this->requestJson('GET', "/api/lists/{$this->listId}", null, $this->ana);
+        self::assertSame(0, $lista['tasksCount']);
+    }
+
+    public function testQuemRecebeuAListaMexeNasTarefas(): void
+    {
+        $id = $this->criarTarefa('Tarefa da Bia', $this->bia);
+
+        $this->requestJson('PATCH', "/api/lists/{$this->listId}/tasks/$id", ['done' => true], $this->bia);
+        self::assertResponseIsSuccessful();
+
+        $this->requestJson('DELETE', "/api/lists/{$this->listId}/tasks/$id", null, $this->bia);
+        self::assertResponseStatusCodeSame(204);
+    }
+
+    public function testQuemNaoTemAcessoNaoMexeNasTarefas(): void
+    {
+        $id = $this->criarTarefa();
+
+        $this->requestJson('POST', "/api/lists/{$this->listId}/tasks", ['title' => 'Intrusa'], $this->caio);
+        self::assertResponseStatusCodeSame(403);
+
+        $this->requestJson('PATCH', "/api/lists/{$this->listId}/tasks/$id", ['done' => true], $this->caio);
+        self::assertResponseStatusCodeSame(403);
+
+        $this->requestJson('DELETE', "/api/lists/{$this->listId}/tasks/$id", null, $this->caio);
+        self::assertResponseStatusCodeSame(403);
+    }
+
+    public function testTarefaDeOutraListaRetorna404(): void
+    {
+        $id = $this->criarTarefa();
+        $outraLista = $this->requestJson('POST', '/api/lists', ['title' => 'Outra'], $this->ana)['id'];
+
+        $this->requestJson('PATCH', "/api/lists/$outraLista/tasks/$id", ['done' => true], $this->ana);
+
+        self::assertResponseStatusCodeSame(404);
+    }
+
+    public function testApagarListaApagaAsTarefas(): void
+    {
+        $id = $this->criarTarefa();
+
+        $this->requestJson('DELETE', "/api/lists/{$this->listId}", null, $this->ana);
+        self::assertResponseStatusCodeSame(204);
+
+        $this->requestJson('PATCH', "/api/lists/{$this->listId}/tasks/$id", ['done' => true], $this->ana);
+        self::assertResponseStatusCodeSame(404);
     }
 }
 EOF
@@ -461,6 +363,13 @@ final class TodoListControllerTest extends ApiTestCase
 
         self::assertResponseStatusCodeSame(422);
         self::assertSame('O título é obrigatório.', $data['errors']['title']);
+    }
+
+    public function testTituloSoComEspacosRetorna422(): void
+    {
+        $this->requestJson('POST', '/api/lists', ['title' => '   '], $this->ana);
+
+        self::assertResponseStatusCodeSame(422);
     }
 
     public function testListasExigemLogin(): void
@@ -579,18 +488,18 @@ API REST para organizar as tarefas de uma empresa: listas, tarefas e compartilha
 | 1. Modelo de dados | Entidades User, TodoList e Task | ✅ Concluída |
 | 2. Autenticação | Login JWT e cadastro de usuários só por admin | ✅ Concluída |
 | 3. Listas | Criar, compartilhar e deletar listas | ✅ Concluída |
-| 4. Tarefas | Adicionar, concluir e remover tarefas | ⏳ Pendente |
+| 4. Tarefas | Adicionar, concluir e remover tarefas | ✅ Concluída |
 
 ## Requisitos do desafio
 
 - [x] Criar uma lista
 - [x] Compartilhar uma lista
 - [x] Deletar uma lista
-- [ ] Adicionar tarefas na lista
-- [ ] Concluir tarefas na lista
-- [ ] Remover uma tarefa
+- [x] Adicionar tarefas na lista
+- [x] Concluir tarefas na lista
+- [x] Remover uma tarefa
 - [x] Somente pessoas autorizadas podem cadastrar outros usuários
-- [ ] Arquitetura e comunicação API REST / RESTful
+- [x] Arquitetura e comunicação API REST / RESTful (recursos aninhados, verbos HTTP, status codes, JSON, sem sessão)
 
 ## Pré-requisitos
 
@@ -644,6 +553,9 @@ curl http://localhost:8080/health
 | GET | `/api/lists/{id}` | Detalhes da lista, com as tarefas | Dono ou compartilhado |
 | DELETE | `/api/lists/{id}` | Apaga a lista e as tarefas dela | Dono |
 | POST | `/api/lists/{id}/share` | Compartilha a lista com outro usuário pelo e-mail | Dono |
+| POST | `/api/lists/{id}/tasks` | Adiciona uma tarefa na lista | Dono ou compartilhado |
+| PATCH | `/api/lists/{id}/tasks/{taskId}` | Conclui, reabre ou renomeia a tarefa | Dono ou compartilhado |
+| DELETE | `/api/lists/{id}/tasks/{taskId}` | Remove a tarefa | Dono ou compartilhado |
 | GET | `/api/doc.json` | Documentação OpenAPI (Swagger) | Público |
 
 Todas as rotas `/api`, menos o login e a documentação, exigem o header `Authorization: Bearer <token>`. Sem token a resposta é `401`; sem permissão, `403`.
@@ -688,7 +600,7 @@ curl -X POST http://localhost:8080/api/users \
 
 ## Listas
 
-Quem cria a lista é o dono. O dono pode compartilhar a lista com outros usuários pelo e-mail; quem recebe passa a ver a lista e, na próxima etapa, a mexer nas tarefas. Só o dono apaga e compartilha.
+Quem cria a lista é o dono. O dono pode compartilhar a lista com outros usuários pelo e-mail; quem recebe passa a ver a lista e a mexer nas tarefas. Só o dono apaga e compartilha.
 
 ```sh
 # Criar uma lista (devolve 201 e o header Location: /api/lists/1)
@@ -736,6 +648,40 @@ O campo `tasks` só vem em `GET /api/lists/{id}` e na criação.
 | Compartilhar com e-mail que não existe | `404` |
 | Compartilhar consigo mesmo | `422` |
 
+## Tarefas
+
+Tarefas ficam dentro de uma lista. O dono e quem recebeu a lista podem adicionar, concluir e remover.
+
+```sh
+# Adicionar uma tarefa na lista 1
+curl -X POST http://localhost:8080/api/lists/1/tasks \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"title":"Revisar PR"}'
+# 201 {"id":1,"title":"Revisar PR","done":false,"completedAt":null,"createdAt":"..."}
+
+# Concluir ({"done": false} reabre; {"title": "..."} renomeia)
+curl -X PATCH http://localhost:8080/api/lists/1/tasks/1 \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"done":true}'
+# 200 {"id":1,"title":"Revisar PR","done":true,"completedAt":"2026-12-14T14:08:55+00:00",...}
+
+# Remover (204, sem corpo)
+curl -X DELETE http://localhost:8080/api/lists/1/tasks/1 -H "Authorization: Bearer $TOKEN"
+
+# Ver a lista com as tarefas
+curl http://localhost:8080/api/lists/1 -H "Authorization: Bearer $TOKEN"
+```
+
+| Situação | Resposta |
+|---|---|
+| Tarefa criada | `201` |
+| Tarefa atualizada | `200` |
+| Tarefa removida | `204` |
+| Título vazio ou só com espaços | `422` |
+| `PATCH` sem `done` nem `title` | `422` |
+| Lista sem acesso | `403` |
+| Tarefa não existe ou é de outra lista | `404` |
+
 ## Modelo de dados
 
 ```
@@ -764,8 +710,8 @@ Apagar uma lista apaga as tarefas e os compartilhamentos dela (`ON DELETE CASCAD
 ├── src/
 │   ├── Api/         ApiPresenter: monta o JSON de usuários, listas e tarefas
 │   ├── Command/     app:create-admin (administrador inicial)
-│   ├── Controller/  ApiController (base), UserController, TodoListController
-│   ├── Dto/         Dados de entrada validados (CreateUserRequest, TodoListRequest...)
+│   ├── Controller/  ApiController (base), UserController, TodoListController, TaskController
+│   ├── Dto/         Dados de entrada validados (CreateUserRequest, TodoListRequest, UpdateTaskRequest...)
 │   ├── Entity/      User, TodoList, Task
 │   ├── EventListener/  ApiExceptionListener: erros da API em JSON
 │   ├── Repository/  Consultas (ex.: listas que o usuário possui ou recebeu)
@@ -790,9 +736,19 @@ Apagar uma lista apaga as tarefas e os compartilhamentos dela (`ON DELETE CASCAD
 - **Permissões com Voter:** o `TodoListVoter` concentra as regras da lista (ver e editar: dono ou compartilhado; apagar e compartilhar: só o dono). Os controllers só declaram `#[IsGranted(TodoListVoter::DELETE, subject: 'list')]`.
 - **Erros em JSON:** o `ApiExceptionListener` transforma qualquer erro em `/api` em `{"code", "message"}`, no mesmo formato que o JWT usa no `401`. Sem ele, o Symfony devolveria uma página HTML.
 - **JSON montado à mão:** o `ApiPresenter` decide o que cada resposta expõe (nunca a senha) e evita referências circulares entre lista, tarefa e usuário.
+- **Tarefas como sub-recurso:** as rotas ficam em `/api/lists/{id}/tasks`, o que deixa claro que a tarefa pertence à lista e reaproveita a permissão `LIST_EDIT` do Voter. O controller ainda confere se a tarefa é mesmo daquela lista, para ninguém mexer numa tarefa alheia trocando só o id da lista na URL.
+- **`PATCH` para atualização parcial:** concluir é mudar um campo da tarefa, então `PATCH {"done": true}` em vez de uma rota separada como `/complete`. O mesmo verbo serve para reabrir e renomear.
+- **Títulos sem espaços vazios:** `NotBlank` com `normalizer: 'trim'` recusa títulos como `"   "`.
 - **Regras de acesso nas entidades:** `TodoList::canBeAccessedBy()` responde se o usuário é dono ou recebeu a lista, e `Task::setDone()` preenche ou limpa `completed_at`. Assim os controllers ficam enxutos e as regras são testadas sem banco.
 - **Compartilhamento como N:N:** uma tabela de ligação simples (`todo_list_shares`) em vez de uma entidade extra, já que não há permissões diferentes por pessoa.
 - **Commits semânticos:** padrão `tipo(escopo): descrição` (`feat`, `fix`, `build`, `docs`, `test`).
+
+## O que eu faria com mais tempo
+
+- Swagger UI navegável em `/api/doc` (hoje só o JSON em `/api/doc.json`), com exemplos em cada rota.
+- Desfazer compartilhamento (`DELETE /api/lists/{id}/share/{userId}`) e renomear lista (`PATCH /api/lists/{id}`).
+- Paginação em `GET /api/lists`.
+- CI no GitHub Actions rodando os testes a cada push.
 
 ## Uso de IA no desenvolvimento
 
@@ -805,9 +761,10 @@ Usei o Claude como apoio para planejar as etapas e acelerar o aprendizado de Sym
 | Modelo de dados | Relacionamentos entre User, TodoList e Task, cascatas de exclusão e testes das entidades |
 | Autenticação | Configuração do firewall JWT, comando do admin inicial e testes funcionais do login e do cadastro |
 | Listas | Voter de permissões, padronização dos erros em JSON e testes de acesso entre usuários |
+| Tarefas | Rotas aninhadas, `PATCH` parcial, validação de títulos só com espaços e testes de acesso às tarefas |
 EOF
 
 git add -A
-git commit -q -m "feat(lists): criar, ver, compartilhar e deletar listas com erros padronizados em JSON"
+git commit -q -m "feat(tasks): adicionar, concluir e remover tarefas das listas"
 git log --oneline -1
-echo "Etapa 3 aplicada."
+echo "Etapa 4 aplicada."

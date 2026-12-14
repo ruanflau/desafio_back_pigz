@@ -8,7 +8,7 @@ use Symfony\Component\Validator\Constraints as Assert;
 final class TodoListRequest
 {
     public function __construct(
-        #[Assert\NotBlank(message: 'O título é obrigatório.')]
+        #[Assert\NotBlank(message: 'O título é obrigatório.', normalizer: 'trim')]
         #[Assert\Length(max: 255, maxMessage: 'O título pode ter no máximo {{ limit }} caracteres.')]
         public readonly string $title = '',
     ) {

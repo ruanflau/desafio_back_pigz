@@ -46,6 +46,13 @@ final class TodoListControllerTest extends ApiTestCase
         self::assertSame('O título é obrigatório.', $data['errors']['title']);
     }
 
+    public function testTituloSoComEspacosRetorna422(): void
+    {
+        $this->requestJson('POST', '/api/lists', ['title' => '   '], $this->ana);
+
+        self::assertResponseStatusCodeSame(422);
+    }
+
     public function testListasExigemLogin(): void
     {
         $this->requestJson('GET', '/api/lists');
