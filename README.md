@@ -4,27 +4,6 @@ API REST para organizar as tarefas de uma empresa: listas, tarefas e compartilha
 
 **Stack:** PHP 8.2 · Symfony 7.4 · Doctrine ORM · MySQL 8 · Nginx · JWT (LexikJWTAuthenticationBundle) · Swagger (NelmioApiDocBundle) · PHPUnit · Docker
 
-## Status
-
-| Etapa | O que entrega | Situação |
-|---|---|---|
-| 0. Ambiente | `docker-compose up -d` sobe tudo na porta 8080 | ✅ Concluída |
-| 1. Modelo de dados | Entidades User, TodoList e Task | ✅ Concluída |
-| 2. Autenticação | Login JWT e cadastro de usuários só por admin | ✅ Concluída |
-| 3. Listas | Criar, compartilhar e deletar listas | ✅ Concluída |
-| 4. Tarefas | Adicionar, concluir e remover tarefas | ✅ Concluída |
-
-## Requisitos do desafio
-
-- [x] Criar uma lista
-- [x] Compartilhar uma lista
-- [x] Deletar uma lista
-- [x] Adicionar tarefas na lista
-- [x] Concluir tarefas na lista
-- [x] Remover uma tarefa
-- [x] Somente pessoas autorizadas podem cadastrar outros usuários
-- [x] Arquitetura e comunicação API REST / RESTful (recursos aninhados, verbos HTTP, status codes, JSON, sem sessão)
-
 ## Pré-requisitos
 
 - Docker e Docker Compose
@@ -50,37 +29,37 @@ curl http://localhost:8080/health
 # {"status":"ok"}
 ```
 
-| Serviço | Endereço |
-|---|---|
-| API | `http://localhost:8080` |
+| Serviço    | Endereço                                               |
+| ---------- | ------------------------------------------------------ |
+| API        | `http://localhost:8080`                                |
 | phpMyAdmin | `http://localhost:8081` (usuário `todo`, senha `todo`) |
-| MySQL | `localhost:3306` (banco `todo`) |
+| MySQL      | `localhost:3306` (banco `todo`)                        |
 
-| Comando | O que faz |
-|---|---|
-| `docker-compose up -d` | Sobe a aplicação |
-| `docker-compose logs -f php` | Acompanha a inicialização |
-| `docker-compose exec php php bin/phpunit` | Roda os testes (usa o banco `todo_test`, criado sozinho) |
-| `docker-compose exec php php bin/console app:create-admin <email> <senha>` | Cria outro administrador |
-| `docker-compose down` | Para os containers |
+| Comando                                                                    | O que faz                                                |
+| -------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `docker-compose up -d`                                                     | Sobe a aplicação                                         |
+| `docker-compose logs -f php`                                               | Acompanha a inicialização                                |
+| `docker-compose exec php php bin/phpunit`                                  | Roda os testes (usa o banco `todo_test`, criado sozinho) |
+| `docker-compose exec php php bin/console app:create-admin <email> <senha>` | Cria outro administrador                                 |
+| `docker-compose down`                                                      | Para os containers                                       |
 
 ## Endpoints
 
-| Método | Rota | Descrição | Acesso |
-|---|---|---|---|
-| GET | `/health` | Verifica se a API está no ar | Público |
-| POST | `/api/login` | Faz login e devolve o token JWT | Público |
-| GET | `/api/me` | Dados do usuário logado | Logado |
-| POST | `/api/users` | Cadastra um usuário | Admin |
-| GET | `/api/lists` | Listas que eu criei e as compartilhadas comigo | Logado |
-| POST | `/api/lists` | Cria uma lista | Logado |
-| GET | `/api/lists/{id}` | Detalhes da lista, com as tarefas | Dono ou compartilhado |
-| DELETE | `/api/lists/{id}` | Apaga a lista e as tarefas dela | Dono |
-| POST | `/api/lists/{id}/share` | Compartilha a lista com outro usuário pelo e-mail | Dono |
-| POST | `/api/lists/{id}/tasks` | Adiciona uma tarefa na lista | Dono ou compartilhado |
-| PATCH | `/api/lists/{id}/tasks/{taskId}` | Conclui, reabre ou renomeia a tarefa | Dono ou compartilhado |
-| DELETE | `/api/lists/{id}/tasks/{taskId}` | Remove a tarefa | Dono ou compartilhado |
-| GET | `/api/doc.json` | Documentação OpenAPI (Swagger) | Público |
+| Método | Rota                             | Descrição                                         | Acesso                |
+| ------ | -------------------------------- | ------------------------------------------------- | --------------------- |
+| GET    | `/health`                        | Verifica se a API está no ar                      | Público               |
+| POST   | `/api/login`                     | Faz login e devolve o token JWT                   | Público               |
+| GET    | `/api/me`                        | Dados do usuário logado                           | Logado                |
+| POST   | `/api/users`                     | Cadastra um usuário                               | Admin                 |
+| GET    | `/api/lists`                     | Listas que eu criei e as compartilhadas comigo    | Logado                |
+| POST   | `/api/lists`                     | Cria uma lista                                    | Logado                |
+| GET    | `/api/lists/{id}`                | Detalhes da lista, com as tarefas                 | Dono ou compartilhado |
+| DELETE | `/api/lists/{id}`                | Apaga a lista e as tarefas dela                   | Dono                  |
+| POST   | `/api/lists/{id}/share`          | Compartilha a lista com outro usuário pelo e-mail | Dono                  |
+| POST   | `/api/lists/{id}/tasks`          | Adiciona uma tarefa na lista                      | Dono ou compartilhado |
+| PATCH  | `/api/lists/{id}/tasks/{taskId}` | Conclui, reabre ou renomeia a tarefa              | Dono ou compartilhado |
+| DELETE | `/api/lists/{id}/tasks/{taskId}` | Remove a tarefa                                   | Dono ou compartilhado |
+| GET    | `/api/doc.json`                  | Documentação OpenAPI (Swagger)                    | Público               |
 
 Todas as rotas `/api`, menos o login e a documentação, exigem o header `Authorization: Bearer <token>`. Sem token a resposta é `401`; sem permissão, `403`.
 
@@ -95,8 +74,8 @@ Erros sempre voltam em JSON, no mesmo formato:
 
 O administrador inicial é criado automaticamente na subida:
 
-| E-mail | Senha |
-|---|---|
+| E-mail           | Senha      |
+| ---------------- | ---------- |
 | `admin@pigz.com` | `admin123` |
 
 Para trocar, defina `ADMIN_EMAIL` e `ADMIN_PASSWORD` no serviço `php` do `docker-compose.yml` antes da primeira subida.
@@ -115,12 +94,12 @@ curl -X POST http://localhost:8080/api/users \
 # 201 {"id":2,"email":"ana@pigz.com","roles":["ROLE_USER"],"createdAt":"..."}
 ```
 
-| Situação | Resposta |
-|---|---|
-| E-mail ou senha errados no login | `401` |
-| Usuário comum tentando cadastrar | `403` |
-| E-mail já cadastrado | `409` |
-| E-mail inválido ou senha com menos de 6 caracteres | `422` |
+| Situação                                           | Resposta |
+| -------------------------------------------------- | -------- |
+| E-mail ou senha errados no login                   | `401`    |
+| Usuário comum tentando cadastrar                   | `403`    |
+| E-mail já cadastrado                               | `409`    |
+| E-mail inválido ou senha com menos de 6 caracteres | `422`    |
 
 ## Listas
 
@@ -148,29 +127,29 @@ Exemplo de lista devolvida:
 
 ```json
 {
-  "id": 1,
-  "title": "Sprint 12",
-  "owner": {"id": 1, "email": "admin@pigz.com"},
-  "isOwner": true,
-  "sharedWith": [{"id": 2, "email": "ana@pigz.com"}],
-  "tasksCount": 0,
-  "createdAt": "2026-12-14T14:00:14+00:00",
-  "tasks": []
+    "id": 1,
+    "title": "Sprint 12",
+    "owner": { "id": 1, "email": "admin@pigz.com" },
+    "isOwner": true,
+    "sharedWith": [{ "id": 2, "email": "ana@pigz.com" }],
+    "tasksCount": 0,
+    "createdAt": "2026-12-14T14:00:14+00:00",
+    "tasks": []
 }
 ```
 
 O campo `tasks` só vem em `GET /api/lists/{id}` e na criação.
 
-| Situação | Resposta |
-|---|---|
-| Lista criada | `201` |
-| Lista apagada | `204` |
-| Título vazio | `422` |
-| Lista de outra pessoa, não compartilhada comigo | `403` |
-| Quem recebeu a lista tenta apagar ou compartilhar | `403` |
-| Lista não existe | `404` |
-| Compartilhar com e-mail que não existe | `404` |
-| Compartilhar consigo mesmo | `422` |
+| Situação                                          | Resposta |
+| ------------------------------------------------- | -------- |
+| Lista criada                                      | `201`    |
+| Lista apagada                                     | `204`    |
+| Título vazio                                      | `422`    |
+| Lista de outra pessoa, não compartilhada comigo   | `403`    |
+| Quem recebeu a lista tenta apagar ou compartilhar | `403`    |
+| Lista não existe                                  | `404`    |
+| Compartilhar com e-mail que não existe            | `404`    |
+| Compartilhar consigo mesmo                        | `422`    |
 
 ## Tarefas
 
@@ -196,15 +175,15 @@ curl -X DELETE http://localhost:8080/api/lists/1/tasks/1 -H "Authorization: Bear
 curl http://localhost:8080/api/lists/1 -H "Authorization: Bearer $TOKEN"
 ```
 
-| Situação | Resposta |
-|---|---|
-| Tarefa criada | `201` |
-| Tarefa atualizada | `200` |
-| Tarefa removida | `204` |
-| Título vazio ou só com espaços | `422` |
-| `PATCH` sem `done` nem `title` | `422` |
-| Lista sem acesso | `403` |
-| Tarefa não existe ou é de outra lista | `404` |
+| Situação                              | Resposta |
+| ------------------------------------- | -------- |
+| Tarefa criada                         | `201`    |
+| Tarefa atualizada                     | `200`    |
+| Tarefa removida                       | `204`    |
+| Título vazio ou só com espaços        | `422`    |
+| `PATCH` sem `done` nem `title`        | `422`    |
+| Lista sem acesso                      | `403`    |
+| Tarefa não existe ou é de outra lista | `404`    |
 
 ## Modelo de dados
 
@@ -213,12 +192,12 @@ users 1 ──── N todo_lists 1 ──── N tasks        (dono da lista)
 users N ──── N todo_lists via todo_list_shares  (compartilhamento)
 ```
 
-| Tabela | Campos principais | Observação |
-|---|---|---|
-| `users` | id, email (único), roles, password, created_at | Senha guardada com hash; `roles` em JSON |
-| `todo_lists` | id, title, owner_id, created_at | Cada lista tem um dono |
-| `todo_list_shares` | todo_list_id, user_id | Com quem a lista foi compartilhada (N:N) |
-| `tasks` | id, title, done, completed_at, list_id, created_at | Pertence a uma lista |
+| Tabela             | Campos principais                                  | Observação                               |
+| ------------------ | -------------------------------------------------- | ---------------------------------------- |
+| `users`            | id, email (único), roles, password, created_at     | Senha guardada com hash; `roles` em JSON |
+| `todo_lists`       | id, title, owner_id, created_at                    | Cada lista tem um dono                   |
+| `todo_list_shares` | todo_list_id, user_id                              | Com quem a lista foi compartilhada (N:N) |
+| `tasks`            | id, title, done, completed_at, list_id, created_at | Pertence a uma lista                     |
 
 Apagar uma lista apaga as tarefas e os compartilhamentos dela (`ON DELETE CASCADE`).
 
@@ -265,24 +244,17 @@ Apagar uma lista apaga as tarefas e os compartilhamentos dela (`ON DELETE CASCAD
 - **Títulos sem espaços vazios:** `NotBlank` com `normalizer: 'trim'` recusa títulos como `"   "`.
 - **Regras de acesso nas entidades:** `TodoList::canBeAccessedBy()` responde se o usuário é dono ou recebeu a lista, e `Task::setDone()` preenche ou limpa `completed_at`. Assim os controllers ficam enxutos e as regras são testadas sem banco.
 - **Compartilhamento como N:N:** uma tabela de ligação simples (`todo_list_shares`) em vez de uma entidade extra, já que não há permissões diferentes por pessoa.
-- **Commits semânticos:** padrão `tipo(escopo): descrição` (`feat`, `fix`, `build`, `docs`, `test`).
 
 ## O que eu faria com mais tempo
 
 - Swagger UI navegável em `/api/doc` (hoje só o JSON em `/api/doc.json`), com exemplos em cada rota.
-- Desfazer compartilhamento (`DELETE /api/lists/{id}/share/{userId}`) e renomear lista (`PATCH /api/lists/{id}`).
-- Paginação em `GET /api/lists`.
-- CI no GitHub Actions rodando os testes a cada push.
 
 ## Uso de IA no desenvolvimento
 
 Usei o Claude como apoio para planejar as etapas e acelerar o aprendizado de Symfony.
 
-| Área | Como ajudou |
-|---|---|
-| Planejamento | Divisão do desafio em etapas e priorização do essencial |
-| Docker | Entrypoint de inicialização, healthcheck do MySQL e `COMPOSER_ALLOW_SUPERUSER` para os plugins do Composer funcionarem como root |
-| Modelo de dados | Relacionamentos entre User, TodoList e Task, cascatas de exclusão e testes das entidades |
-| Autenticação | Configuração do firewall JWT, comando do admin inicial e testes funcionais do login e do cadastro |
-| Listas | Voter de permissões, padronização dos erros em JSON e testes de acesso entre usuários |
-| Tarefas | Rotas aninhadas, `PATCH` parcial, validação de títulos só com espaços e testes de acesso às tarefas |
+| Área            | Como ajudou                                                                                                                      |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Planejamento    | Divisão do desafio em etapas e priorização do essencial                                                                          |
+| Docker          | Entrypoint de inicialização, healthcheck do MySQL e `COMPOSER_ALLOW_SUPERUSER` para os plugins do Composer funcionarem como root |
+| Modelo de dados | Relacionamentos entre User, TodoList e Task, cascatas de exclusão e testes das entidades                                         |
