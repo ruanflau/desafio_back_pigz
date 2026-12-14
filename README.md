@@ -11,14 +11,14 @@ API REST para organizar as tarefas de uma empresa: listas, tarefas e compartilha
 | 0. Ambiente | `docker-compose up -d` sobe tudo na porta 8080 | ✅ Concluída |
 | 1. Modelo de dados | Entidades User, TodoList e Task | ✅ Concluída |
 | 2. Autenticação | Login JWT e cadastro de usuários só por admin | ✅ Concluída |
-| 3. Listas | Criar, compartilhar e deletar listas | ⏳ Pendente |
+| 3. Listas | Criar, compartilhar e deletar listas | ✅ Concluída |
 | 4. Tarefas | Adicionar, concluir e remover tarefas | ⏳ Pendente |
 
 ## Requisitos do desafio
 
-- [ ] Criar uma lista
-- [ ] Compartilhar uma lista
-- [ ] Deletar uma lista
+- [x] Criar uma lista
+- [x] Compartilhar uma lista
+- [x] Deletar uma lista
 - [ ] Adicionar tarefas na lista
 - [ ] Concluir tarefas na lista
 - [ ] Remover uma tarefa
@@ -72,9 +72,21 @@ curl http://localhost:8080/health
 | POST | `/api/login` | Faz login e devolve o token JWT | Público |
 | GET | `/api/me` | Dados do usuário logado | Logado |
 | POST | `/api/users` | Cadastra um usuário | Admin |
+| GET | `/api/lists` | Listas que eu criei e as compartilhadas comigo | Logado |
+| POST | `/api/lists` | Cria uma lista | Logado |
+| GET | `/api/lists/{id}` | Detalhes da lista, com as tarefas | Dono ou compartilhado |
+| DELETE | `/api/lists/{id}` | Apaga a lista e as tarefas dela | Dono |
+| POST | `/api/lists/{id}/share` | Compartilha a lista com outro usuário pelo e-mail | Dono |
 | GET | `/api/doc.json` | Documentação OpenAPI (Swagger) | Público |
 
-Rotas "Logado" e "Admin" exigem o header `Authorization: Bearer <token>`. Sem token a resposta é `401`; com token de usuário comum numa rota de admin, `403`.
+Todas as rotas `/api`, menos o login e a documentação, exigem o header `Authorization: Bearer <token>`. Sem token a resposta é `401`; sem permissão, `403`.
+
+Erros sempre voltam em JSON, no mesmo formato:
+
+```json
+{"code": 403, "message": "Acesso negado."}
+{"code": 422, "message": "Dados inválidos.", "errors": {"title": "O título é obrigatório."}}
+```
 
 ## Autenticação
 
@@ -107,6 +119,56 @@ curl -X POST http://localhost:8080/api/users \
 | E-mail já cadastrado | `409` |
 | E-mail inválido ou senha com menos de 6 caracteres | `422` |
 
+## Listas
+
+Quem cria a lista é o dono. O dono pode compartilhar a lista com outros usuários pelo e-mail; quem recebe passa a ver a lista e, na próxima etapa, a mexer nas tarefas. Só o dono apaga e compartilha.
+
+```sh
+# Criar uma lista (devolve 201 e o header Location: /api/lists/1)
+curl -X POST http://localhost:8080/api/lists \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"title":"Sprint 12"}'
+
+# Compartilhar com a Ana
+curl -X POST http://localhost:8080/api/lists/1/share \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"email":"ana@pigz.com"}'
+
+# Ver minhas listas (as minhas e as compartilhadas comigo)
+curl http://localhost:8080/api/lists -H "Authorization: Bearer $TOKEN"
+
+# Apagar (204, sem corpo)
+curl -X DELETE http://localhost:8080/api/lists/1 -H "Authorization: Bearer $TOKEN"
+```
+
+Exemplo de lista devolvida:
+
+```json
+{
+  "id": 1,
+  "title": "Sprint 12",
+  "owner": {"id": 1, "email": "admin@pigz.com"},
+  "isOwner": true,
+  "sharedWith": [{"id": 2, "email": "ana@pigz.com"}],
+  "tasksCount": 0,
+  "createdAt": "2026-12-14T14:00:14+00:00",
+  "tasks": []
+}
+```
+
+O campo `tasks` só vem em `GET /api/lists/{id}` e na criação.
+
+| Situação | Resposta |
+|---|---|
+| Lista criada | `201` |
+| Lista apagada | `204` |
+| Título vazio | `422` |
+| Lista de outra pessoa, não compartilhada comigo | `403` |
+| Quem recebeu a lista tenta apagar ou compartilhar | `403` |
+| Lista não existe | `404` |
+| Compartilhar com e-mail que não existe | `404` |
+| Compartilhar consigo mesmo | `422` |
+
 ## Modelo de dados
 
 ```
@@ -133,11 +195,14 @@ Apagar uma lista apaga as tarefas e os compartilhamentos dela (`ON DELETE CASCAD
 ├── migrations/      Migrations do Doctrine
 ├── public/          index.php (ponto de entrada)
 ├── src/
+│   ├── Api/         ApiPresenter: monta o JSON de usuários, listas e tarefas
 │   ├── Command/     app:create-admin (administrador inicial)
-│   ├── Controller/  HealthController, UserController (login, /me, cadastro)
-│   ├── Dto/         Dados de entrada validados (ex.: CreateUserRequest)
+│   ├── Controller/  ApiController (base), UserController, TodoListController
+│   ├── Dto/         Dados de entrada validados (CreateUserRequest, TodoListRequest...)
 │   ├── Entity/      User, TodoList, Task
-│   └── Repository/  Consultas (ex.: listas que o usuário possui ou recebeu)
+│   ├── EventListener/  ApiExceptionListener: erros da API em JSON
+│   ├── Repository/  Consultas (ex.: listas que o usuário possui ou recebeu)
+│   └── Security/    TodoListVoter: quem pode ver, editar, apagar e compartilhar
 ├── tests/
 │   ├── ApiTestCase.php  Base dos testes: recria o banco e faz login
 │   ├── Controller/  Testes funcionais
@@ -155,6 +220,9 @@ Apagar uma lista apaga as tarefas e os compartilhamentos dela (`ON DELETE CASCAD
 - **Cadastro só por admin:** `#[IsGranted('ROLE_ADMIN')]` no `POST /api/users`. O primeiro admin vem do comando `app:create-admin`, que não faz nada se o e-mail já existir e por isso pode rodar a cada subida.
 - **Validação com DTO:** `#[MapRequestPayload]` converte o JSON em `CreateUserRequest` e valida antes de chegar no controller, devolvendo `422` com as mensagens.
 - **Banco de teste separado:** os testes rodam no `todo_test` e recriam as tabelas a cada teste, então não mexem nos dados de desenvolvimento.
+- **Permissões com Voter:** o `TodoListVoter` concentra as regras da lista (ver e editar: dono ou compartilhado; apagar e compartilhar: só o dono). Os controllers só declaram `#[IsGranted(TodoListVoter::DELETE, subject: 'list')]`.
+- **Erros em JSON:** o `ApiExceptionListener` transforma qualquer erro em `/api` em `{"code", "message"}`, no mesmo formato que o JWT usa no `401`. Sem ele, o Symfony devolveria uma página HTML.
+- **JSON montado à mão:** o `ApiPresenter` decide o que cada resposta expõe (nunca a senha) e evita referências circulares entre lista, tarefa e usuário.
 - **Regras de acesso nas entidades:** `TodoList::canBeAccessedBy()` responde se o usuário é dono ou recebeu a lista, e `Task::setDone()` preenche ou limpa `completed_at`. Assim os controllers ficam enxutos e as regras são testadas sem banco.
 - **Compartilhamento como N:N:** uma tabela de ligação simples (`todo_list_shares`) em vez de uma entidade extra, já que não há permissões diferentes por pessoa.
 - **Commits semânticos:** padrão `tipo(escopo): descrição` (`feat`, `fix`, `build`, `docs`, `test`).
@@ -169,3 +237,4 @@ Usei o Claude como apoio para planejar as etapas e acelerar o aprendizado de Sym
 | Docker | Entrypoint de inicialização, healthcheck do MySQL e `COMPOSER_ALLOW_SUPERUSER` para os plugins do Composer funcionarem como root |
 | Modelo de dados | Relacionamentos entre User, TodoList e Task, cascatas de exclusão e testes das entidades |
 | Autenticação | Configuração do firewall JWT, comando do admin inicial e testes funcionais do login e do cadastro |
+| Listas | Voter de permissões, padronização dos erros em JSON e testes de acesso entre usuários |

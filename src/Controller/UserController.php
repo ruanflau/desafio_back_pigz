@@ -6,17 +6,17 @@ use App\Dto\CreateUserRequest;
 use App\Entity\User;
 use App\Repository\UserRepository;
 use Doctrine\ORM\EntityManagerInterface;
-use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
 #[Route('/api')]
-final class UserController extends AbstractController
+final class UserController extends ApiController
 {
     /** Dados do usuário logado (útil para conferir o token) */
     #[Route('/me', name: 'api_me', methods: ['GET'])]
@@ -35,7 +35,7 @@ final class UserController extends AbstractController
         EntityManagerInterface $em,
     ): JsonResponse {
         if ($users->findOneByEmail($data->email)) {
-            return $this->json(['error' => 'Já existe um usuário com este e-mail.'], Response::HTTP_CONFLICT);
+            throw new ConflictHttpException('Já existe um usuário com este e-mail.');
         }
 
         $user = (new User())

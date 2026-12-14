@@ -1,0 +1,16 @@
+<?php
+
+namespace App\Dto;
+
+use Symfony\Component\Validator\Constraints as Assert;
+
+/** Corpo do POST /api/lists */
+final class TodoListRequest
+{
+    public function __construct(
+        #[Assert\NotBlank(message: 'O título é obrigatório.')]
+        #[Assert\Length(max: 255, maxMessage: 'O título pode ter no máximo {{ limit }} caracteres.')]
+        public readonly string $title = '',
+    ) {
+    }
+}
